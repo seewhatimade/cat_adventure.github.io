@@ -1,0 +1,1345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Crookshanks' Adventure!</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #1a1a2e;
+    font-family: 'Comic Sans MS', 'Chalkboard SE', cursive;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+  #controls {
+    position: fixed;
+    bottom: 12px;
+    left: 0; right: 0;
+    display: flex;
+    justify-content: space-between;
+    padding: 0 16px;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .ctrl-group {
+    display: flex;
+    gap: 8px;
+    pointer-events: auto;
+  }
+  .ctrl-btn {
+    width: 64px; height: 64px;
+    border-radius: 50%;
+    border: 3px solid rgba(255,255,255,0.4);
+    background: rgba(255,255,255,0.15);
+    color: #fff;
+    font-size: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+  }
+  .ctrl-btn:active { background: rgba(255,255,255,0.3); }
+  @media (min-width: 800px) {
+    #controls { display: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="controls">
+  <div class="ctrl-group">
+    <div class="ctrl-btn" id="btn-left">\u{2B05}</div>
+    <div class="ctrl-btn" id="btn-right">\u{27A1}</div>
+  </div>
+  <div class="ctrl-group">
+    <div class="ctrl-btn" id="btn-scratch">\u{1F43E}</div>
+    <div class="ctrl-btn" id="btn-jump">\u{2B06}</div>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+let W, H;
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// --- Audio ---
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+function playMeow() {
+  const t = audioCtx.currentTime;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(500, t);
+  o.frequency.linearRampToValueAtTime(800, t + 0.1);
+  o.frequency.linearRampToValueAtTime(550, t + 0.3);
+  o.frequency.linearRampToValueAtTime(400, t + 0.45);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(0.2, t + 0.04);
+  g.gain.setValueAtTime(0.2, t + 0.2);
+  g.gain.linearRampToValueAtTime(0, t + 0.45);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(t); o.stop(t + 0.45);
+}
+
+function playScratch() {
+  const t = audioCtx.currentTime;
+  const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.15, audioCtx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+  const src = audioCtx.createBufferSource(); src.buffer = buf;
+  const g = audioCtx.createGain(); g.gain.setValueAtTime(0.12, t); g.gain.linearRampToValueAtTime(0, t + 0.15);
+  const f = audioCtx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 3000; f.Q.value = 2;
+  src.connect(f); f.connect(g); g.connect(audioCtx.destination);
+  src.start(t);
+}
+
+function playCollect() {
+  const t = audioCtx.currentTime;
+  [660, 880].forEach((freq, i) => {
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'sine'; o.frequency.value = freq;
+    g.gain.setValueAtTime(0, t + i * 0.08);
+    g.gain.linearRampToValueAtTime(0.15, t + i * 0.08 + 0.02);
+    g.gain.linearRampToValueAtTime(0, t + i * 0.08 + 0.2);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(t + i * 0.08); o.stop(t + i * 0.08 + 0.2);
+  });
+}
+
+function playHurt() {
+  const t = audioCtx.currentTime;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = 'sawtooth'; o.frequency.setValueAtTime(300, t); o.frequency.linearRampToValueAtTime(100, t + 0.3);
+  g.gain.setValueAtTime(0.12, t); g.gain.linearRampToValueAtTime(0, t + 0.3);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(t); o.stop(t + 0.3);
+}
+
+function playJump() {
+  const t = audioCtx.currentTime;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = 'sine'; o.frequency.setValueAtTime(250, t); o.frequency.linearRampToValueAtTime(500, t + 0.12);
+  g.gain.setValueAtTime(0.1, t); g.gain.linearRampToValueAtTime(0, t + 0.15);
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(t); o.stop(t + 0.15);
+}
+
+function playWin() {
+  const t = audioCtx.currentTime;
+  [523, 587, 659, 784, 880, 1047].forEach((f, i) => {
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0, t + i * 0.12);
+    g.gain.linearRampToValueAtTime(0.15, t + i * 0.12 + 0.03);
+    g.gain.linearRampToValueAtTime(0, t + i * 0.12 + 0.45);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(t + i * 0.12); o.stop(t + i * 0.12 + 0.45);
+  });
+}
+
+function playDefeat() {
+  const t = audioCtx.currentTime;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = 'sawtooth';
+  o.frequency.setValueAtTime(400, t);
+  o.frequency.linearRampToValueAtTime(600, t + 0.15);
+  o.frequency.linearRampToValueAtTime(200, t + 0.5);
+  g.gain.setValueAtTime(0.12, t); g.gain.linearRampToValueAtTime(0, t + 0.5);
+  const f = audioCtx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 800;
+  o.connect(f); f.connect(g); g.connect(audioCtx.destination);
+  o.start(t); o.stop(t + 0.5);
+}
+
+// --- Input ---
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.key] = true; if(['ArrowUp','ArrowDown',' '].includes(e.key)) e.preventDefault(); });
+window.addEventListener('keyup', e => { keys[e.key] = false; });
+canvas.addEventListener('mousedown', () => { if (audioCtx.state === 'suspended') audioCtx.resume(); });
+canvas.addEventListener('touchstart', () => { if (audioCtx.state === 'suspended') audioCtx.resume(); }, { passive: true });
+
+// Mobile controls
+const mobileKeys = { left: false, right: false, jump: false, scratch: false };
+function setupBtn(id, key) {
+  const el = document.getElementById(id);
+  el.addEventListener('touchstart', e => { e.preventDefault(); mobileKeys[key] = true; if (audioCtx.state === 'suspended') audioCtx.resume(); }, { passive: false });
+  el.addEventListener('touchend', e => { e.preventDefault(); mobileKeys[key] = false; });
+  el.addEventListener('mousedown', e => { mobileKeys[key] = true; });
+  el.addEventListener('mouseup', e => { mobileKeys[key] = false; });
+}
+setupBtn('btn-left', 'left');
+setupBtn('btn-right', 'right');
+setupBtn('btn-jump', 'jump');
+setupBtn('btn-scratch', 'scratch');
+
+function isLeft() { return keys['ArrowLeft'] || keys['a'] || mobileKeys.left; }
+function isRight() { return keys['ArrowRight'] || keys['d'] || mobileKeys.right; }
+function isJump() { return keys['ArrowUp'] || keys['w'] || keys[' '] || mobileKeys.jump; }
+function isScratch() { return keys['x'] || keys['z'] || mobileKeys.scratch; }
+
+// --- Constants ---
+const GRAVITY = 0.55;
+const TILE = 40;
+const CAT_W = 36, CAT_H = 32;
+
+// --- Level definitions ---
+// Jump physics: vy=-10, gravity=0.55 → max height ~91px (~2.3 tiles up)
+// Horizontal at speed 4 over ~36 frames → ~144px (~3.6 tiles across)
+// Rule: platforms max 2 rows up, overlapping or ≤3 tiles horizontal gap
+// Staircase zones: higher platforms stacked directly above lower ones.
+// Ground monsters snap to ground. Birds fly at flyRow.
+const LEVELS = [
+  {
+    // Level 1: Easy. Flat ground, row 11 shelves for optional treats.
+    // Basket on ground at far right — just walk to it.
+    // Path: walk on ground, jump up to row 11 for treats.
+    name: 'The Living Room',
+    bg: ['#2a1a3e', '#3a2a5e', '#4a3a6e'],
+    map: [
+      '                                                  ', // 0
+      '                                                  ', // 1
+      '                                                  ', // 2
+      '                                                  ', // 3
+      '                                                  ', // 4
+      '                                                  ', // 5
+      '                                                  ', // 6
+      '                                                  ', // 7
+      '                                                  ', // 8
+      '                                                  ', // 9
+      '     T          T          T          T           ', // 10 treats above platforms
+      '   BBBBB      BBBBB      BBBBB      BBBBB         ', // 11 shelves (2 rows up from ground)
+      'P                                             N   ', // 12 cat start + basket on ground
+      'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', // 13 ground
+    ],
+    monsters: [
+      { type: 'rat',  x: 10 },
+      { type: 'dog',  x: 22 },
+      { type: 'rat',  x: 34 },
+    ]
+  },
+  {
+    // Level 2: Medium. Staircase zones at left (bonus) and right (basket).
+    // Right staircase: ground→row12→row10→row9(basket)
+    // Platforms in each zone overlap horizontally for easy step-ups.
+    name: 'The Garden',
+    bg: ['#0a2a1a', '#1a4a2a', '#2a6a3a'],
+    map: [
+      '                                                  ', // 0
+      '                                                  ', // 1
+      '                                                  ', // 2
+      '                                                  ', // 3
+      '                                                  ', // 4
+      '                                                  ', // 5
+      '                                                  ', // 6
+      '                                                  ', // 7
+      '                                         T        ', // 8 treat above basket area
+      '       T                                BBBBNB    ', // 9 left treat + basket zone
+      '      BBBBB                            BBBBB      ', // 10 stepping platforms
+      '       T          T           T        T          ', // 11 treats above row 12
+      'P    BBBBB       BBBBB       BBBBB    BBBBB       ', // 12 first tier (1 row up)
+      'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', // 13 ground
+    ],
+    monsters: [
+      { type: 'dog',  x: 10 },
+      { type: 'rat',  x: 22 },
+      { type: 'dog',  x: 34 },
+      { type: 'rat',  x: 44 },
+      { type: 'bird', x: 16, flyRow: 6 },
+      { type: 'bird', x: 30, flyRow: 5 },
+    ]
+  },
+  {
+    // Level 3: Hard. Two staircase zones (left=bonus, right=basket).
+    // Right staircase: ground→row12→row10→row8→row6(basket)
+    // Each tier overlaps the one below for guaranteed reachability.
+    name: 'Hogwarts Corridors',
+    bg: ['#1a1020', '#2a2040', '#3a3060'],
+    map: [
+      '                                                  ', // 0
+      '                                                  ', // 1
+      '                                                  ', // 2
+      '                                                  ', // 3
+      '                                                  ', // 4
+      '                                          T       ', // 5 treat above basket
+      '                                        BBBBNB    ', // 6 basket zone (top)
+      '         T                             T          ', // 7 treats above row 8
+      '       BBBBB                         BBBBB        ', // 8 third tier
+      '        T              T              T           ', // 9 treats above row 10
+      '      BBBBB          BBBBB          BBBBB         ', // 10 second tier
+      '       T           T           T       T          ', // 11 treats above row 12
+      'P    BBBBB        BBBBB       BBBBB   BBBBB       ', // 12 first tier
+      'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', // 13 ground
+    ],
+    monsters: [
+      { type: 'dog',  x: 8 },
+      { type: 'dog',  x: 20 },
+      { type: 'rat',  x: 15 },
+      { type: 'rat',  x: 32 },
+      { type: 'dog',  x: 40 },
+      { type: 'bird', x: 12, flyRow: 5 },
+      { type: 'bird', x: 28, flyRow: 4 },
+    ]
+  }
+];
+
+// --- Game state ---
+let currentLevel = 0;
+let cat, camera, platforms, treats, monsters, napBasket, particles, floatingTexts;
+let treatsCollected, totalTreats, lives, score;
+let gameState = 'playing'; // 'playing', 'won', 'dead', 'levelComplete'
+let stateTimer = 0;
+let scratchCooldown = 0;
+let meowCooldown = 0;
+
+// --- Parse level ---
+function loadLevel(idx) {
+  const lvl = LEVELS[idx];
+  platforms = [];
+  treats = [];
+  monsters = [];
+  particles = [];
+  floatingTexts = [];
+  napBasket = null;
+  cat = null;
+  treatsCollected = 0;
+  totalTreats = 0;
+  scratchCooldown = 0;
+  meowCooldown = 0;
+  gameState = 'playing';
+  stateTimer = 0;
+
+  for (let row = 0; row < lvl.map.length; row++) {
+    for (let col = 0; col < lvl.map[row].length; col++) {
+      const ch = lvl.map[row][col];
+      const x = col * TILE;
+      const y = row * TILE;
+      if (ch === 'B') {
+        platforms.push({ x, y, w: TILE, h: TILE, type: 'block' });
+      } else if (ch === 'P') {
+        cat = { x: x + 4, y: y - CAT_H, vx: 0, vy: 0, dir: 1, grounded: false, jumpHeld: false, scratching: 0, hurtTimer: 0, meowing: 0 };
+      } else if (ch === 'T') {
+        treats.push({ x: x + TILE / 2, y: y + TILE / 2, collected: false, bobPhase: Math.random() * Math.PI * 2 });
+        totalTreats++;
+      } else if (ch === 'N') {
+        napBasket = { x, y: y - 10, w: TILE * 2, h: TILE + 10 };
+      } else if (ch === 'D') {
+        // D markers are just visual hints for monster patrol zones
+      }
+    }
+  }
+
+  // Add monsters — snap ground monsters onto nearest surface below them
+  for (const mDef of lvl.monsters) {
+    const mx = mDef.x * TILE;
+    const isBird = mDef.type === 'bird';
+    const mw = isBird ? 28 : (mDef.type === 'dog' ? 32 : 24);
+    const mh = isBird ? 24 : (mDef.type === 'dog' ? 28 : 20);
+    let my;
+
+    if (isBird) {
+      // Birds fly at specified row or default row 5
+      const flyRow = mDef.flyRow || 5;
+      my = flyRow * TILE;
+    } else {
+      // Ground monsters: find the ground/platform surface below spawn x
+      my = (lvl.map.length - 1) * TILE - mh; // default to ground
+      // Search from top down to find the highest platform at this x that has ground
+      for (let row = lvl.map.length - 2; row >= 0; row--) {
+        const col = mDef.x;
+        if (col < lvl.map[row].length && lvl.map[row][col] === 'B') {
+          // Check there's open space above for the monster
+          if (row > 0 && lvl.map[row - 1][col] !== 'B') {
+            my = row * TILE - mh;
+            break;
+          }
+        }
+      }
+    }
+
+    // Patrol range: stay on connected platform tiles
+    let patrolLeft = mx - 80;
+    let patrolRight = mx + 80;
+
+    // For ground monsters, clamp patrol to continuous ground
+    if (!isBird) {
+      const groundRow = lvl.map.length - 1;
+      // Expand left
+      patrolLeft = mx;
+      for (let c = mDef.x - 1; c >= 0; c--) {
+        if (c < lvl.map[groundRow].length && lvl.map[groundRow][c] === 'B') {
+          patrolLeft = c * TILE;
+        } else break;
+      }
+      // Expand right
+      patrolRight = mx;
+      for (let c = mDef.x + 1; c < lvl.map[groundRow].length; c++) {
+        if (lvl.map[groundRow][c] === 'B') {
+          patrolRight = c * TILE;
+        } else break;
+      }
+      // Limit patrol range so they don't wander too far
+      patrolLeft = Math.max(patrolLeft, mx - 120);
+      patrolRight = Math.min(patrolRight, mx + 120);
+    }
+
+    monsters.push({
+      type: mDef.type,
+      x: mx, y: my,
+      vx: isBird ? 1.5 : 1,
+      w: mw, h: mh,
+      dir: 1,
+      patrolLeft,
+      patrolRight,
+      alive: true,
+      animTimer: 0,
+      hitTimer: 0,
+      flyY: my,
+      flyPhase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  camera = { x: 0, y: 0 };
+  if (!cat) cat = { x: 40, y: H - 100, vx: 0, vy: 0, dir: 1, grounded: false, jumpHeld: false, scratching: 0, hurtTimer: 0, meowing: 0 };
+}
+
+// --- Collision ---
+function rectOverlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function catRect() {
+  return { x: cat.x + 4, y: cat.y + 4, w: CAT_W - 8, h: CAT_H - 4 };
+}
+
+function scratchRect() {
+  const reach = 25;
+  return {
+    x: cat.dir > 0 ? cat.x + CAT_W - 4 : cat.x - reach + 4,
+    y: cat.y + 4,
+    w: reach,
+    h: CAT_H - 8
+  };
+}
+
+// --- Particles ---
+class Particle {
+  constructor(x, y, color, type) {
+    this.x = x; this.y = y;
+    const a = Math.random() * Math.PI * 2;
+    const sp = type === 'sparkle' ? 1 + Math.random() * 3 : 2 + Math.random() * 5;
+    this.vx = Math.cos(a) * sp;
+    this.vy = Math.sin(a) * sp - (type === 'sparkle' ? 1 : 3);
+    this.r = 2 + Math.random() * 3;
+    this.color = color;
+    this.life = 1;
+    this.decay = 0.02 + Math.random() * 0.02;
+    this.type = type;
+  }
+  update() {
+    this.x += this.vx; this.y += this.vy;
+    this.vy += 0.08; this.life -= this.decay;
+  }
+  draw() {
+    ctx.save();
+    ctx.globalAlpha = this.life;
+    ctx.beginPath();
+    ctx.arc(this.x - camera.x, this.y - camera.y, this.r * this.life, 0, Math.PI * 2);
+    ctx.fillStyle = this.color;
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+class FloatingText {
+  constructor(x, y, text, color) {
+    this.x = x; this.y = y; this.text = text; this.color = color;
+    this.life = 1; this.vy = -1.5;
+  }
+  update() { this.y += this.vy; this.vy *= 0.98; this.life -= 0.02; }
+  draw() {
+    ctx.save();
+    ctx.globalAlpha = this.life;
+    ctx.font = "bold 18px 'Comic Sans MS', cursive";
+    ctx.textAlign = 'center';
+    ctx.fillStyle = this.color;
+    ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 3;
+    ctx.fillText(this.text, this.x - camera.x, this.y - camera.y);
+    ctx.restore();
+  }
+}
+
+// --- Draw Crookshanks ---
+function drawCat() {
+  const cx = cat.x - camera.x;
+  const cy = cat.y - camera.y;
+
+  ctx.save();
+  ctx.translate(cx + CAT_W / 2, cy + CAT_H / 2);
+  ctx.scale(cat.dir, 1);
+
+  // Hurt flash
+  if (cat.hurtTimer > 0 && Math.floor(cat.hurtTimer / 3) % 2 === 0) {
+    ctx.globalAlpha = 0.5;
+  }
+
+  const time = Date.now() * 0.005;
+  const walking = Math.abs(cat.vx) > 0.5 && cat.grounded;
+  const legAnim = walking ? Math.sin(time * 5) * 0.3 : 0;
+
+  // --- Bottlebrush tail ---
+  ctx.save();
+  ctx.translate(-14, -4);
+  ctx.rotate(-0.4 + Math.sin(time * 2) * 0.2);
+  // Fluffy tail with multiple circles
+  for (let i = 0; i < 6; i++) {
+    const tx = -i * 4;
+    const ty = -i * 3;
+    const tr = 5 - i * 0.3;
+    ctx.beginPath();
+    ctx.arc(tx, ty, tr, 0, Math.PI * 2);
+    ctx.fillStyle = i % 2 === 0 ? '#e08830' : '#d07820';
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // --- Body (chunky) ---
+  ctx.beginPath();
+  ctx.ellipse(0, 4, 16, 12, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#e08830';
+  ctx.fill();
+  // Belly highlight
+  ctx.beginPath();
+  ctx.ellipse(2, 8, 10, 7, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#f0a848';
+  ctx.fill();
+
+  // --- Bandy legs ---
+  ctx.strokeStyle = '#d07820';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  // Back legs
+  ctx.beginPath();
+  ctx.moveTo(-8, 10);
+  ctx.lineTo(-12 + legAnim * 4, 16);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-4, 12);
+  ctx.lineTo(-8 - legAnim * 4, 16);
+  ctx.stroke();
+  // Front legs
+  ctx.beginPath();
+  ctx.moveTo(6, 10);
+  ctx.lineTo(10 - legAnim * 4, 16);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(10, 10);
+  ctx.lineTo(14 + legAnim * 4, 16);
+  ctx.stroke();
+  // Paws
+  ctx.fillStyle = '#d07820';
+  [[-12 + legAnim * 4, 16], [-8 - legAnim * 4, 16], [10 - legAnim * 4, 16], [14 + legAnim * 4, 16]].forEach(([px, py]) => {
+    ctx.beginPath(); ctx.ellipse(px, py, 4, 2.5, 0, 0, Math.PI * 2); ctx.fill();
+  });
+
+  // --- Scratch effect ---
+  if (cat.scratching > 0) {
+    ctx.save();
+    ctx.translate(18, -4);
+    const sa = cat.scratching / 12;
+    ctx.globalAlpha = sa;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(4 + i * 5, -8);
+      ctx.lineTo(8 + i * 5, 8);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // --- Head (big, round, flat-faced Persian) ---
+  ctx.beginPath();
+  ctx.ellipse(6, -8, 14, 13, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#e08830';
+  ctx.fill();
+
+  // Fluffy cheeks
+  ctx.beginPath();
+  ctx.ellipse(-2, -4, 8, 6, -0.2, 0, Math.PI * 2);
+  ctx.fillStyle = '#f0a040';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(14, -4, 8, 6, 0.2, 0, Math.PI * 2);
+  ctx.fillStyle = '#f0a040';
+  ctx.fill();
+
+  // Forehead tuft
+  ctx.beginPath();
+  ctx.ellipse(6, -18, 6, 4, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#d07820';
+  ctx.fill();
+
+  // --- Ears ---
+  // Left ear
+  ctx.beginPath();
+  ctx.moveTo(-4, -16);
+  ctx.lineTo(-8, -26);
+  ctx.lineTo(2, -18);
+  ctx.closePath();
+  ctx.fillStyle = '#d07820';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-3, -17);
+  ctx.lineTo(-6, -24);
+  ctx.lineTo(0, -18);
+  ctx.closePath();
+  ctx.fillStyle = '#f0a0a0';
+  ctx.fill();
+  // Right ear
+  ctx.beginPath();
+  ctx.moveTo(14, -16);
+  ctx.lineTo(20, -26);
+  ctx.lineTo(10, -18);
+  ctx.closePath();
+  ctx.fillStyle = '#d07820';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(14, -17);
+  ctx.lineTo(18, -24);
+  ctx.lineTo(11, -18);
+  ctx.closePath();
+  ctx.fillStyle = '#f0a0a0';
+  ctx.fill();
+
+  // --- Eyes (big, amber, slightly grumpy) ---
+  // White
+  ctx.beginPath(); ctx.ellipse(1, -9, 5, 5.5, -0.1, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.beginPath(); ctx.ellipse(11, -9, 5, 5.5, 0.1, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff'; ctx.fill();
+
+  // Iris (amber)
+  ctx.beginPath(); ctx.ellipse(2, -8, 3.5, 4, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#cc8800'; ctx.fill();
+  ctx.beginPath(); ctx.ellipse(10, -8, 3.5, 4, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#cc8800'; ctx.fill();
+
+  // Pupil (vertical slit)
+  ctx.beginPath(); ctx.ellipse(2, -8, 1.5, 3.5, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#111'; ctx.fill();
+  ctx.beginPath(); ctx.ellipse(10, -8, 1.5, 3.5, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#111'; ctx.fill();
+
+  // Eye sparkle
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(0.5, -10, 1.5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(8.5, -10, 1.5, 0, Math.PI * 2); ctx.fill();
+
+  // Grumpy brow lines
+  ctx.strokeStyle = '#a06018';
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-3, -13); ctx.lineTo(2, -14); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(15, -13); ctx.lineTo(10, -14); ctx.stroke();
+
+  // --- Flat nose ---
+  ctx.beginPath();
+  ctx.ellipse(6, -3, 3, 2, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#cc7788';
+  ctx.fill();
+
+  // --- Mouth ---
+  ctx.strokeStyle = '#a06018';
+  ctx.lineWidth = 1.2;
+  if (cat.meowing > 0) {
+    // Open mouth meow
+    ctx.beginPath();
+    ctx.ellipse(6, 1, 4, 3, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#cc4444';
+    ctx.fill();
+    ctx.strokeStyle = '#a06018';
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.arc(4, -1, 3, 0.1, 0.7); ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(8, -1, 3, 2.4, 3.1); ctx.stroke();
+  }
+
+  // Whiskers
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+  ctx.lineWidth = 0.8;
+  // Left
+  ctx.beginPath(); ctx.moveTo(-4, -3); ctx.lineTo(-18, -6); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-4, -1); ctx.lineTo(-18, -1); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-4, 1); ctx.lineTo(-17, 4); ctx.stroke();
+  // Right
+  ctx.beginPath(); ctx.moveTo(16, -3); ctx.lineTo(30, -6); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(16, -1); ctx.lineTo(30, -1); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(16, 1); ctx.lineTo(29, 4); ctx.stroke();
+
+  ctx.restore();
+}
+
+// --- Draw monsters ---
+function drawMonster(m) {
+  const mx = m.x - camera.x;
+  const my = m.y - camera.y;
+  if (mx < -60 || mx > W + 60) return;
+
+  ctx.save();
+  ctx.translate(mx + m.w / 2, my + m.h / 2);
+  ctx.scale(m.dir, 1);
+  m.animTimer += 0.1;
+
+  if (m.hitTimer > 0) {
+    ctx.globalAlpha = 0.5;
+    ctx.translate(0, -m.hitTimer);
+  }
+
+  const bob = Math.sin(m.animTimer) * 2;
+
+  if (m.type === 'dog') {
+    // Mean-looking dog
+    // Body
+    ctx.beginPath(); ctx.ellipse(0, 2 + bob, 16, 12, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#666'; ctx.fill();
+    // Head
+    ctx.beginPath(); ctx.ellipse(10, -8 + bob, 11, 10, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#777'; ctx.fill();
+    // Snout
+    ctx.beginPath(); ctx.ellipse(18, -4 + bob, 7, 5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#888'; ctx.fill();
+    // Nose
+    ctx.beginPath(); ctx.arc(22, -5 + bob, 2.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#222'; ctx.fill();
+    // Eyes (angry)
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.ellipse(8, -11 + bob, 3, 3.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(14, -11 + bob, 3, 3.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#c00';
+    ctx.beginPath(); ctx.arc(9, -10 + bob, 2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(15, -10 + bob, 2, 0, Math.PI * 2); ctx.fill();
+    // Angry brows
+    ctx.strokeStyle = '#444'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(5, -15 + bob); ctx.lineTo(10, -14 + bob); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(17, -14 + bob); ctx.lineTo(12, -15 + bob); ctx.stroke();
+    // Teeth
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.moveTo(16, -1 + bob); ctx.lineTo(17, 2 + bob); ctx.lineTo(18, -1 + bob); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(19, -1 + bob); ctx.lineTo(20, 2 + bob); ctx.lineTo(21, -1 + bob); ctx.fill();
+    // Ears
+    ctx.beginPath(); ctx.moveTo(4, -14 + bob); ctx.lineTo(1, -22 + bob); ctx.lineTo(8, -16 + bob);
+    ctx.fillStyle = '#555'; ctx.fill();
+    // Legs
+    ctx.strokeStyle = '#555'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    const legA = Math.sin(m.animTimer * 2) * 3;
+    ctx.beginPath(); ctx.moveTo(-10, 10); ctx.lineTo(-12 + legA, 16); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-4, 10); ctx.lineTo(-6 - legA, 16); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(4, 10); ctx.lineTo(6 + legA, 16); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(10, 10); ctx.lineTo(12 - legA, 16); ctx.stroke();
+    // Tail
+    ctx.strokeStyle = '#555'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-14, 0); ctx.quadraticCurveTo(-22, -8 + bob, -18, -14 + bob); ctx.stroke();
+  } else if (m.type === 'rat') {
+    // Sneaky rat
+    ctx.beginPath(); ctx.ellipse(0, 2 + bob, 10, 7, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#888'; ctx.fill();
+    ctx.beginPath(); ctx.ellipse(8, -4 + bob, 6, 5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#999'; ctx.fill();
+    // Pink nose
+    ctx.beginPath(); ctx.arc(13, -3 + bob, 2, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffaaaa'; ctx.fill();
+    // Eyes
+    ctx.fillStyle = '#300';
+    ctx.beginPath(); ctx.arc(7, -6 + bob, 2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(11, -6 + bob, 2, 0, Math.PI * 2); ctx.fill();
+    // Ears
+    ctx.beginPath(); ctx.arc(4, -8 + bob, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffbbbb'; ctx.fill();
+    // Tail
+    ctx.strokeStyle = '#ffaaaa'; ctx.lineWidth = 1.5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-10, 2); ctx.quadraticCurveTo(-18, -4, -22, 4 + Math.sin(m.animTimer) * 3); ctx.stroke();
+    // Legs
+    ctx.strokeStyle = '#777'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-5, 7); ctx.lineTo(-6, 10); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(3, 7); ctx.lineTo(4, 10); ctx.stroke();
+  } else if (m.type === 'bird') {
+    const wingFlap = Math.sin(m.animTimer * 3) * 0.5;
+    // Body
+    ctx.beginPath(); ctx.ellipse(0, bob, 10, 8, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#4477aa'; ctx.fill();
+    // Wings
+    ctx.save();
+    ctx.rotate(wingFlap);
+    ctx.beginPath(); ctx.ellipse(-8, -2, 12, 4, -0.4, 0, Math.PI * 2);
+    ctx.fillStyle = '#3366aa'; ctx.fill();
+    ctx.restore();
+    ctx.save();
+    ctx.rotate(-wingFlap);
+    ctx.beginPath(); ctx.ellipse(8, -2, 12, 4, 0.4, 0, Math.PI * 2);
+    ctx.fillStyle = '#3366aa'; ctx.fill();
+    ctx.restore();
+    // Head
+    ctx.beginPath(); ctx.arc(6, -6 + bob, 6, 0, Math.PI * 2);
+    ctx.fillStyle = '#4477aa'; ctx.fill();
+    // Eye
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(8, -7 + bob, 2.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#111';
+    ctx.beginPath(); ctx.arc(9, -7 + bob, 1.5, 0, Math.PI * 2); ctx.fill();
+    // Angry brow
+    ctx.strokeStyle = '#223355'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(5, -10 + bob); ctx.lineTo(10, -9 + bob); ctx.stroke();
+    // Beak
+    ctx.beginPath(); ctx.moveTo(12, -6 + bob); ctx.lineTo(17, -5 + bob); ctx.lineTo(12, -3 + bob); ctx.closePath();
+    ctx.fillStyle = '#ff8800'; ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+// --- Draw treat (fish) ---
+function drawTreat(t) {
+  if (t.collected) return;
+  t.bobPhase += 0.04;
+  const tx = t.x - camera.x;
+  const ty = t.y - camera.y + Math.sin(t.bobPhase) * 4;
+  if (tx < -30 || tx > W + 30) return;
+
+  ctx.save();
+  ctx.translate(tx, ty);
+
+  // Glow
+  ctx.shadowColor = '#ffdd44';
+  ctx.shadowBlur = 10;
+
+  // Fish body
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 10, 6, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#ff9944';
+  ctx.fill();
+  // Tail
+  ctx.beginPath();
+  ctx.moveTo(-8, 0);
+  ctx.lineTo(-14, -5);
+  ctx.lineTo(-14, 5);
+  ctx.closePath();
+  ctx.fillStyle = '#ff8833';
+  ctx.fill();
+  // Eye
+  ctx.beginPath(); ctx.arc(4, -1, 2, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.beginPath(); ctx.arc(4.5, -1, 1, 0, Math.PI * 2);
+  ctx.fillStyle = '#111'; ctx.fill();
+
+  // Sparkle
+  ctx.shadowBlur = 0;
+  const sa = (Math.sin(t.bobPhase * 2) + 1) / 2;
+  ctx.globalAlpha = sa * 0.8;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(6, -5, 2, 0, Math.PI * 2); ctx.fill();
+
+  ctx.restore();
+}
+
+// --- Draw nap basket ---
+function drawNapBasket() {
+  if (!napBasket) return;
+  const bx = napBasket.x - camera.x;
+  const by = napBasket.y - camera.y;
+  if (bx < -100 || bx > W + 100) return;
+
+  ctx.save();
+  ctx.translate(bx, by);
+
+  // Basket body
+  ctx.beginPath();
+  ctx.ellipse(TILE, napBasket.h - 8, TILE + 4, 18, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#8B6914';
+  ctx.fill();
+
+  // Basket weave pattern
+  ctx.beginPath();
+  ctx.ellipse(TILE, napBasket.h - 8, TILE + 2, 16, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#a07828';
+  ctx.fill();
+
+  // Weave lines
+  ctx.strokeStyle = '#8B6914';
+  ctx.lineWidth = 1;
+  for (let i = -TILE; i < TILE + 4; i += 6) {
+    ctx.beginPath();
+    ctx.moveTo(TILE + i, napBasket.h - 22);
+    ctx.lineTo(TILE + i, napBasket.h + 6);
+    ctx.stroke();
+  }
+
+  // Blanket inside
+  ctx.beginPath();
+  ctx.ellipse(TILE, napBasket.h - 12, TILE - 4, 10, 0, 0, Math.PI);
+  ctx.fillStyle = '#dd6688';
+  ctx.fill();
+  // Blanket fold
+  ctx.beginPath();
+  ctx.ellipse(TILE - 8, napBasket.h - 14, 12, 6, -0.3, 0, Math.PI);
+  ctx.fillStyle = '#ee88aa';
+  ctx.fill();
+
+  // Pillow
+  ctx.beginPath();
+  ctx.ellipse(TILE + 10, napBasket.h - 15, 14, 7, 0.2, 0, Math.PI * 2);
+  ctx.fillStyle = '#eeccdd';
+  ctx.fill();
+  ctx.strokeStyle = '#ddaabb';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // "Zzz" if level complete
+  if (gameState === 'levelComplete') {
+    ctx.font = "bold 20px 'Comic Sans MS', cursive";
+    ctx.fillStyle = '#aaccff';
+    ctx.globalAlpha = 0.5 + Math.sin(Date.now() * 0.003) * 0.3;
+    ctx.fillText('z', TILE + 20, napBasket.h - 35);
+    ctx.font = "bold 16px 'Comic Sans MS', cursive";
+    ctx.fillText('z', TILE + 28, napBasket.h - 48);
+    ctx.font = "bold 12px 'Comic Sans MS', cursive";
+    ctx.fillText('z', TILE + 34, napBasket.h - 58);
+  }
+
+  // Arrow indicator
+  if (gameState === 'playing') {
+    const arrow = Math.sin(Date.now() * 0.005) * 5;
+    ctx.globalAlpha = 0.7;
+    ctx.font = "22px serif";
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffd700';
+    ctx.fillText('\u{2B07}\uFE0F', TILE, napBasket.h - 30 + arrow);
+    ctx.font = "12px 'Comic Sans MS', cursive";
+    ctx.fillStyle = '#fff';
+    ctx.fillText('Nap here!', TILE, napBasket.h - 45 + arrow);
+  }
+
+  ctx.restore();
+}
+
+// --- Draw platform blocks ---
+function drawPlatform(p) {
+  const px = p.x - camera.x;
+  const py = p.y - camera.y;
+  if (px < -TILE || px > W + TILE) return;
+
+  const lvl = LEVELS[currentLevel];
+  const isGround = p.y >= (lvl.map.length - 1) * TILE;
+
+  ctx.save();
+  if (isGround) {
+    // Ground
+    ctx.fillStyle = '#4a6a3a';
+    ctx.fillRect(px, py, TILE, TILE);
+    ctx.fillStyle = '#5a7a4a';
+    ctx.fillRect(px, py, TILE, 6);
+    // Grass tufts
+    ctx.fillStyle = '#6a9a5a';
+    ctx.beginPath();
+    ctx.moveTo(px, py); ctx.lineTo(px + 5, py - 4); ctx.lineTo(px + 10, py); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(px + 15, py); ctx.lineTo(px + 20, py - 5); ctx.lineTo(px + 25, py); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(px + 30, py); ctx.lineTo(px + 35, py - 3); ctx.lineTo(px + 40, py); ctx.fill();
+  } else {
+    // Floating box/platform
+    ctx.fillStyle = '#8B6914';
+    ctx.fillRect(px + 1, py + 1, TILE - 2, TILE - 2);
+    ctx.fillStyle = '#a07828';
+    ctx.fillRect(px + 2, py + 2, TILE - 4, 4);
+    // Plank lines
+    ctx.strokeStyle = '#6B4910';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.moveTo(px + TILE / 2, py + 2); ctx.lineTo(px + TILE / 2, py + TILE - 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(px + 3, py + TILE / 2); ctx.lineTo(px + TILE - 3, py + TILE / 2); ctx.stroke();
+    // Nail dots
+    ctx.fillStyle = '#555';
+    ctx.beginPath(); ctx.arc(px + 6, py + 6, 1.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(px + TILE - 6, py + 6, 1.5, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+// --- Background ---
+function drawBackground() {
+  const lvl = LEVELS[currentLevel];
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, lvl.bg[0]);
+  grad.addColorStop(0.5, lvl.bg[1]);
+  grad.addColorStop(1, lvl.bg[2]);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Parallax stars/dots
+  ctx.fillStyle = 'rgba(255,255,255,0.2)';
+  for (let i = 0; i < 40; i++) {
+    const sx = ((i * 97 + 13) % 800 - camera.x * 0.1) % W;
+    const sy = ((i * 53 + 7) % 500);
+    ctx.beginPath();
+    ctx.arc(sx < 0 ? sx + W : sx, sy, 1 + (i % 3) * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// --- HUD ---
+function drawHUD() {
+  ctx.save();
+
+  // Level name
+  ctx.font = "bold 22px 'Comic Sans MS', cursive";
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#fff';
+  ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 4;
+  ctx.fillText(LEVELS[currentLevel].name, 14, 28);
+
+  // Lives
+  ctx.font = '22px serif';
+  let livesStr = '';
+  for (let i = 0; i < lives; i++) livesStr += '\u{2764}\uFE0F';
+  ctx.fillText(livesStr, 14, 56);
+
+  // Score
+  ctx.textAlign = 'right';
+  ctx.font = "bold 22px 'Comic Sans MS', cursive";
+  ctx.fillStyle = '#ffd700';
+  ctx.fillText('\u{2B50} ' + score, W - 14, 28);
+
+  // Treats
+  ctx.font = "18px 'Comic Sans MS', cursive";
+  ctx.fillStyle = '#ff9944';
+  ctx.fillText('\u{1F41F} ' + treatsCollected + ' / ' + totalTreats, W - 14, 52);
+
+  // Controls hint (desktop)
+  if (stateTimer < 180 && gameState === 'playing') {
+    ctx.textAlign = 'center';
+    ctx.font = "14px 'Comic Sans MS', cursive";
+    ctx.fillStyle = `rgba(255,255,255,${Math.max(0, 1 - stateTimer / 180)})`;
+    ctx.shadowBlur = 0;
+    ctx.fillText('Arrow keys to move \u{2022} Space to jump \u{2022} X to scratch \u{2022} M to meow', W / 2, H - 84);
+  }
+
+  ctx.restore();
+}
+
+// --- State overlays ---
+function drawOverlay() {
+  if (gameState === 'levelComplete') {
+    const alpha = Math.min(1, stateTimer / 60);
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.6;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = alpha;
+    ctx.textAlign = 'center';
+    ctx.font = "bold 44px 'Comic Sans MS', cursive";
+    ctx.fillStyle = '#ffd700';
+    ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 8;
+    ctx.fillText('\u{1F634} Nap Time!', W / 2, H / 2 - 30);
+    ctx.font = "24px 'Comic Sans MS', cursive";
+    ctx.fillStyle = '#fff';
+    ctx.fillText('Crookshanks collected ' + treatsCollected + ' treats!', W / 2, H / 2 + 20);
+    if (currentLevel < LEVELS.length - 1) {
+      ctx.font = "20px 'Comic Sans MS', cursive";
+      ctx.fillStyle = '#aaccff';
+      ctx.fillText('Tap to go to next level!', W / 2, H / 2 + 60);
+    } else {
+      ctx.font = "20px 'Comic Sans MS', cursive";
+      ctx.fillStyle = '#aaccff';
+      ctx.fillText('\u{1F389} All levels complete! Tap to play again!', W / 2, H / 2 + 60);
+    }
+    ctx.restore();
+  }
+
+  if (gameState === 'dead') {
+    const alpha = Math.min(1, stateTimer / 60);
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.6;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = alpha;
+    ctx.textAlign = 'center';
+    ctx.font = "bold 44px 'Comic Sans MS', cursive";
+    ctx.fillStyle = '#ff6666';
+    ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 8;
+    ctx.fillText('\u{1F63F} Oh no!', W / 2, H / 2 - 20);
+    ctx.font = "22px 'Comic Sans MS', cursive";
+    ctx.fillStyle = '#fff';
+    ctx.fillText('Tap to try again!', W / 2, H / 2 + 25);
+    ctx.restore();
+  }
+}
+
+// --- Click to advance state ---
+canvas.addEventListener('click', () => {
+  if (gameState === 'levelComplete' && stateTimer > 60) {
+    if (currentLevel < LEVELS.length - 1) {
+      currentLevel++;
+    } else {
+      currentLevel = 0;
+      score = 0;
+      lives = 9;
+    }
+    loadLevel(currentLevel);
+  } else if (gameState === 'dead' && stateTimer > 60) {
+    if (lives > 0) {
+      loadLevel(currentLevel);
+    } else {
+      currentLevel = 0;
+      score = 0;
+      lives = 9;
+      loadLevel(0);
+    }
+  }
+});
+
+// --- UPDATE ---
+function update() {
+  stateTimer++;
+  if (gameState !== 'playing') return;
+
+  // --- Cat movement ---
+  if (isLeft()) { cat.vx = Math.max(cat.vx - 0.8, -4); cat.dir = -1; }
+  else if (isRight()) { cat.vx = Math.min(cat.vx + 0.8, 4); cat.dir = 1; }
+  else { cat.vx *= 0.8; if (Math.abs(cat.vx) < 0.2) cat.vx = 0; }
+
+  // Jump
+  if (isJump()) {
+    if (cat.grounded && !cat.jumpHeld) {
+      cat.vy = -10;
+      cat.grounded = false;
+      cat.jumpHeld = true;
+      playJump();
+    }
+  } else {
+    cat.jumpHeld = false;
+  }
+
+  // Scratch
+  if (isScratch() && scratchCooldown <= 0 && cat.scratching <= 0) {
+    cat.scratching = 12;
+    scratchCooldown = 20;
+    playScratch();
+  }
+  if (cat.scratching > 0) cat.scratching--;
+  if (scratchCooldown > 0) scratchCooldown--;
+
+  // Meow (M key)
+  if (keys['m'] && meowCooldown <= 0) {
+    cat.meowing = 20;
+    meowCooldown = 40;
+    playMeow();
+  }
+  if (cat.meowing > 0) cat.meowing--;
+  if (meowCooldown > 0) meowCooldown--;
+  if (cat.hurtTimer > 0) cat.hurtTimer--;
+
+  // Gravity
+  cat.vy += GRAVITY;
+  if (cat.vy > 12) cat.vy = 12;
+
+  // Move X
+  cat.x += cat.vx;
+  const cr = catRect();
+
+  // Collision X
+  for (const p of platforms) {
+    if (rectOverlap(cr, p)) {
+      if (cat.vx > 0) { cat.x = p.x - CAT_W + 4; cat.vx = 0; }
+      else if (cat.vx < 0) { cat.x = p.x + p.w - 4; cat.vx = 0; }
+    }
+  }
+
+  // Move Y
+  cat.y += cat.vy;
+  cat.grounded = false;
+  const cr2 = catRect();
+
+  for (const p of platforms) {
+    if (rectOverlap(cr2, p)) {
+      if (cat.vy > 0) {
+        cat.y = p.y - CAT_H;
+        cat.vy = 0;
+        cat.grounded = true;
+      } else if (cat.vy < 0) {
+        cat.y = p.y + p.h - 4;
+        cat.vy = 0;
+      }
+    }
+  }
+
+  // Fall off bottom
+  const lvl = LEVELS[currentLevel];
+  if (cat.y > lvl.map.length * TILE + 50) {
+    lives--;
+    if (lives <= 0) { gameState = 'dead'; stateTimer = 0; playDefeat(); }
+    else { loadLevel(currentLevel); }
+    return;
+  }
+
+  // Left boundary
+  if (cat.x < 0) cat.x = 0;
+
+  // --- Collect treats ---
+  for (const t of treats) {
+    if (t.collected) continue;
+    const dx = (cat.x + CAT_W / 2) - t.x;
+    const dy = (cat.y + CAT_H / 2) - t.y;
+    if (dx * dx + dy * dy < 600) {
+      t.collected = true;
+      treatsCollected++;
+      score += 50;
+      playCollect();
+      for (let i = 0; i < 8; i++) particles.push(new Particle(t.x, t.y, '#ffd700', 'sparkle'));
+      floatingTexts.push(new FloatingText(t.x, t.y - 10, '+50', '#ffd700'));
+    }
+  }
+
+  // --- Monster AI ---
+  for (const m of monsters) {
+    if (!m.alive) continue;
+    m.animTimer += 0.05;
+
+    // Patrol
+    m.x += m.vx * m.dir;
+    if (m.x < m.patrolLeft) { m.dir = 1; }
+    if (m.x > m.patrolRight) { m.dir = -1; }
+
+    // Bird floats
+    if (m.type === 'bird') {
+      m.flyPhase += 0.03;
+      m.y = m.flyY + Math.sin(m.flyPhase) * 15;
+    }
+
+    // Hit timer (for defeat animation)
+    if (m.hitTimer > 0) {
+      m.hitTimer--;
+      if (m.hitTimer <= 0) m.alive = false;
+      continue;
+    }
+
+    // Scratch collision
+    if (cat.scratching > 0) {
+      const sr = scratchRect();
+      const mr = { x: m.x, y: m.y, w: m.w, h: m.h };
+      if (rectOverlap(sr, mr)) {
+        m.hitTimer = 20;
+        score += 100;
+        for (let i = 0; i < 10; i++) particles.push(new Particle(m.x + m.w / 2, m.y + m.h / 2, '#ffaa00', 'burst'));
+        floatingTexts.push(new FloatingText(m.x + m.w / 2, m.y - 10, '+100', '#ffaa00'));
+        playCollect();
+        continue;
+      }
+    }
+
+    // Cat hurt collision
+    if (cat.hurtTimer <= 0) {
+      const mr = { x: m.x, y: m.y, w: m.w, h: m.h };
+      if (rectOverlap(catRect(), mr)) {
+        cat.hurtTimer = 60;
+        lives--;
+        cat.vy = -6;
+        cat.vx = (cat.x < m.x) ? -5 : 5;
+        playHurt();
+        for (let i = 0; i < 6; i++) particles.push(new Particle(cat.x + CAT_W / 2, cat.y, '#ff4444', 'burst'));
+        if (lives <= 0) {
+          gameState = 'dead';
+          stateTimer = 0;
+          playDefeat();
+          return;
+        }
+      }
+    }
+  }
+
+  // --- Nap basket check ---
+  if (napBasket) {
+    const nbr = { x: napBasket.x, y: napBasket.y, w: napBasket.w, h: napBasket.h };
+    if (rectOverlap(catRect(), nbr) && cat.grounded) {
+      gameState = 'levelComplete';
+      stateTimer = 0;
+      score += treatsCollected * 100;
+      playWin();
+    }
+  }
+
+  // --- Camera ---
+  const targetX = cat.x - W / 3;
+  const maxCamX = lvl.map[0].length * TILE - W;
+  camera.x += (Math.max(0, Math.min(maxCamX, targetX)) - camera.x) * 0.1;
+  camera.y = 0;
+
+  // --- Particles ---
+  particles.forEach(p => p.update());
+  particles = particles.filter(p => p.life > 0);
+  floatingTexts.forEach(f => f.update());
+  floatingTexts = floatingTexts.filter(f => f.life > 0);
+}
+
+// --- DRAW ---
+function draw() {
+  drawBackground();
+
+  // Draw platforms
+  platforms.forEach(p => drawPlatform(p));
+
+  // Draw nap basket
+  drawNapBasket();
+
+  // Draw treats
+  treats.forEach(t => drawTreat(t));
+
+  // Draw monsters
+  monsters.filter(m => m.alive).forEach(m => drawMonster(m));
+
+  // Draw cat
+  if (gameState === 'playing' || gameState === 'levelComplete') drawCat();
+
+  // Particles & text
+  particles.forEach(p => p.draw());
+  floatingTexts.forEach(f => f.draw());
+
+  drawHUD();
+  drawOverlay();
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// --- Init ---
+lives = 9;
+score = 0;
+loadLevel(0);
+resize();
+loop();
+</script>
+</body>
+</html>
